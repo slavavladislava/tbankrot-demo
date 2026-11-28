@@ -17,10 +17,10 @@
   <div class="layout">
     <div>
       <div class="bar">
-        <form id="search-form"><label for="city">Регион или город</label><select id="city"><option>Сыктывкар</option><option>Ухта</option><option>Сосногорск</option><option>Нижегородская область</option></select><button class="primary">Показать лоты</button></form>
+        <form id="search-form"><label for="city">Регион или город</label><select id="city"><option>Сыктывкар</option><option>Ухта</option><option>Сосногорск</option><option>Нижегородская область</option><option>Московская область</option></select><button class="primary">Показать лоты</button></form>
         <button id="export" type="button">Выгрузить Excel</button>
       </div>
-      <div class="filters"><div class="mode"><button type="button" data-view="cards" aria-pressed="true">Карточки</button><button type="button" data-view="table" aria-pressed="false">Таблица</button><label><input id="fit" type="checkbox"> По критериям</label></div><small id="count" aria-live="polite"></small></div>
+      <div class="filters" id="lot-filters"><div class="mode"><button type="button" data-view="cards" aria-pressed="true">Карточки</button><button type="button" data-view="table" aria-pressed="false">Таблица</button><label><input id="fit" type="checkbox"> По критериям</label></div><small id="count" aria-live="polite"></small></div>
       <div id="results"></div>
       <section class="market" id="market"><h2>Аналоги на Авито</h2><p class="muted">Режим MVP. Добавь ссылки на сопоставимые предложения и полные цены объектов. Для выбранного реального лота расчёт справочный, поскольку он отсечён по площади.</p>
         <div id="comps" class="comps"></div><button id="add" type="button">Добавить аналог</button> <a target="_blank" rel="noopener" href="https://www.avito.ru/syktyvkar/kommercheskaya_nedvizhimost">Открыть Авито</a><p id="market-out" aria-live="polite"></p>
@@ -30,8 +30,9 @@
       <div class="aside-top"><h2>Аналитика</h2><small id="scope"></small></div>
       <div class="time"><small>Последняя сверка источников</small><strong id="snapshot">27 ноября 2026</strong></div>
       <div class="time"><small>Текущее время · Москва</small><strong id="clock"></strong></div>
-      <div class="time"><small>Обновление данных</small><strong>Снимок тестового поиска</strong><small>Результаты добавляются при обновлении сайта.</small></div>
-      <dl class="stats"><div><dt>Приём по срокам из источников</dt><dd id="active-count">0</dd></div><div><dt>Нам интересно</dt><dd id="interest-count">0</dd><small id="sample-count" hidden>+1 тестовый</small></div></dl>
+      <div class="time" id="snapshot-mode"><small>Обновление данных</small><strong>Снимок тестового поиска</strong><small>Результаты добавляются при обновлении сайта.</small></div>
+      <div class="time" id="moscow-mode" hidden><small>Автообновление · Московская область</small><strong id="moscow-freshness" aria-live="polite"></strong></div>
+      <dl class="stats"><div><dt id="active-label">Приём по срокам из источников</dt><dd id="active-count">0</dd></div><div><dt>Нам интересно</dt><dd id="interest-count">0</dd><small id="sample-count" hidden>+1 тестовый</small></div></dl>
       <div class="distribution" id="distribution" aria-hidden="true"></div>
       <small id="distribution-note" aria-live="polite"></small>
       <div class="scenario"><label><input id="example" type="checkbox"> Показать тестовый лот</label><br><small>Учебный пример для проверки подсветки.</small></div>
@@ -138,6 +139,22 @@ function visible() {
   return items;
 }
 function render() {
+  const isMoscow = city === moscow;
+  qs('snapshot-mode').hidden = isMoscow;
+  qs('moscow-mode').hidden = !isMoscow;
+  qs('lot-filters').hidden = isMoscow;
+  qs('active-label').textContent = isMoscow ? 'Предварительно подходят' : 'Приём по срокам из источников';
+  if (isMoscow) {
+    qs('market').hidden = true;
+    qs('export').disabled = true;
+    qs('scope').textContent = city;
+    qs('example').closest('.scenario').hidden = true;
+    qs('sample-count').hidden = true;
+    qs('interest-count').textContent = '—';
+    qs('distribution').replaceChildren();
+    renderMoscow();
+    return;
+  }
   const items=visible();
   visibleCount=items.length;
   const real=items.filter(item=>item!==sample);
@@ -248,7 +265,16 @@ qs('export').onclick=()=>{
   const url=URL.createObjectURL(exportBook()), a=document.createElement('a');
   a.href=url;a.download=city===nizhegorod?'tbankrot-nizhny-novgorod.xlsx':'tbankrot-syktyvkar.xlsx';a.click();setTimeout(()=>URL.revokeObjectURL(url),500);
 };
-qs('search-form').onsubmit=event=>{event.preventDefault();city=qs('city').value;render();};
+qs('search-form').onsubmit = event => {
+  event.preventDefault();
+  city = qs('city').value;
+  clearInterval(moscowTimer);
+  render();
+  if (city === moscow) {
+    refreshMoscow();
+    moscowTimer = setInterval(refreshMoscow, refreshPeriodMs);
+  }
+};
 qs('fit').onchange=render;
 qs('example').onchange=render;
 qs('results').onclick=event=>{
@@ -272,11 +298,146 @@ for(const button of document.querySelectorAll('[data-view]')){
 }
 qs('add').onclick=addComp;
 qs('comps').oninput=renderMarket;
+
+const moscow = 'Московская область';
+const refreshPeriodMs = 5 * 60 * 1000;
+const maxSnapshotAgeMs = 36 * 60 * 60 * 1000;
+const tradeMethod = 'Продажа по минимально допустимой цене';
+let moscowFeed = null;
+let moscowLoadFailed = false;
+let moscowLoading = false;
+let moscowTimer;
+let moscowNextExpiry = Infinity;
+
+function safeLink(value, officialOnly = false) {
+  try {
+    const url = new URL(value);
+    const officialHost = ['torgi.gov.ru', 'easuz.mosreg.ru', 'i.rts-tender.ru'].includes(url.hostname);
+    return url.protocol === 'https:' && !url.username && !url.password && (!officialOnly || officialHost) ? url.href : '';
+  } catch {
+    return '';
+  }
+}
+
+function classifyMoscowLot(item, now) {
+  const cadastral = /^50:\d{2}:\d+:\d+$/;
+  const starts = Date.parse(item?.startsAt);
+  const ends = Date.parse(item?.endsAt);
+  if (item?.region !== moscow || item.method !== tradeMethod || item.accepting !== true ||
+      !Number.isFinite(ends) || now >= ends || (item.startsAt && (!Number.isFinite(starts) || now < starts)) ||
+      !Number.isFinite(item.area) || item.area < 2400 || !Number.isFinite(item.price) || item.price < 0 ||
+      !item.number || !item.title || !item.address || !item.document || !item.excerpt ||
+      !cadastral.test(item.buildingCad) || !cadastral.test(item.landCad) || !safeLink(item.source, true)) {
+    return null;
+  }
+  const eligibleUse = Array.isArray(item.primaryUses) &&
+    item.primaryUses.some(code => ['2.1', '2.2', '13.2'].includes(code));
+  if (item.verified === true && eligibleUse &&
+      ['municipal', 'regional', 'federal'].includes(item.ownership) && item.landCategory === 'Земли населённых пунктов' &&
+      item.zone && item.pzzNote && safeLink(item.mapUrl) && safeLink(item.regulationUrl)) {
+    return 'Предварительно подходит';
+  }
+  return 'Ручная проверка';
+}
+
+function moscowText(parent, tag, value) {
+  const node = document.createElement(tag);
+  node.textContent = value;
+  parent.append(node);
+  return node;
+}
+
+function moscowLink(parent, label, value, officialOnly = false) {
+  const href = safeLink(value, officialOnly);
+  if (!href) return;
+  const link = moscowText(parent, 'a', label);
+  link.href = href;
+  link.target = '_blank';
+  link.rel = 'noopener';
+}
+
+function renderMoscow() {
+  if (city !== moscow) return;
+  const results = qs('results');
+  results.replaceChildren();
+  const checkedAt = Date.parse(moscowFeed?.checkedAt);
+  qs('snapshot').textContent = Number.isFinite(checkedAt) ? formatMoscow(checkedAt) : 'Данных пока нет';
+  const now = Date.now();
+  const stale = !Number.isFinite(checkedAt) || now - checkedAt > maxSnapshotAgeMs || checkedAt > now + 5 * 60 * 1000;
+  const lots = (stale ? [] : moscowFeed.lots).flatMap(item => {
+    const status = classifyMoscowLot(item, now);
+    return status ? [{item, status}] : [];
+  });
+  moscowNextExpiry = Math.min(...lots.map(row => Date.parse(row.item.endsAt)));
+  const confirmed = lots.filter(row => row.status === 'Предварительно подходит');
+  const review = lots.filter(row => row.status === 'Ручная проверка');
+  qs('count').textContent = 'Подтверждено: ' + confirmed.length;
+  qs('active-count').textContent = confirmed.length;
+  qs('distribution-note').textContent = 'Ручная проверка: ' + review.length;
+  qs('moscow-freshness').textContent = moscowLoadFailed ? 'Файл данных пока недоступен.' :
+    !moscowFeed ? 'Загружаю данные…' : stale ? 'Последняя сверка устарела. Выдача скрыта.' :
+    moscowFeed.state === 'ok' ? 'Источники проверены по результатам поиска.' : 'Источники проверены частично. Выдача может быть неполной.';
+  if (!moscowFeed || stale) {
+    moscowText(results, 'p', 'Свежая подборка пока недоступна.').className = 'empty';
+    return;
+  }
+  if (!confirmed.length) moscowText(results, 'p', 'В проверенной подборке нет подтверждённых совпадений.').className = 'empty';
+  for (const [rows, label] of [[confirmed, 'По критериям'], [review, 'Ручная проверка']]) {
+    if (!rows.length) continue;
+    moscowText(results, 'h2', label);
+    for (const {item, status} of rows) {
+      const record = document.createElement(view === 'table' ? 'details' : 'article');
+      results.append(record);
+      moscowText(record, view === 'table' ? 'summary' : 'h3', item.title + ' · ' + status);
+      moscowText(record, 'p', item.address + ' · ' + item.number);
+      moscowText(record, 'p', areaText(item.area) + ' · ' + money(item.price) + ' · Приём до ' + formatMoscow(item.endsAt));
+      moscowText(record, 'p', 'Здание ' + item.buildingCad + ' · участок ' + item.landCad);
+      moscowText(record, 'p', item.document + (item.documentDate ? ' от ' + item.documentDate : '') + '. «' + item.excerpt + '».');
+      moscowText(record, 'p', item.pzzNote || 'Требуется проверка по карте и регламенту ПЗЗ.');
+      const sources = document.createElement('div');
+      sources.className = 'links';
+      record.append(sources);
+      moscowLink(sources, 'Официальная карточка', item.source, true);
+      moscowLink(sources, 'Карта ПЗЗ', item.mapUrl);
+      moscowLink(sources, 'Регламент ПЗЗ', item.regulationUrl);
+    }
+  }
+}
+
+function formatMoscow(value) {
+  return new Intl.DateTimeFormat('ru-RU', {timeZone:'Europe/Moscow', dateStyle:'medium', timeStyle:'short'}).format(new Date(value)) + ' МСК';
+}
+
+async function refreshMoscow() {
+  if (moscowLoading) return;
+  moscowLoading = true;
+  try {
+    const response = await fetch('./moscow-lots.json', {cache:'no-store'});
+    if (!response.ok) throw new Error('HTTP ' + response.status);
+    const data = await response.json();
+    if (data?.version !== 1 || !Number.isFinite(Date.parse(data.checkedAt)) ||
+        !['ok','partial'].includes(data.state) || !Array.isArray(data.lots)) {
+      throw new Error('Неверный формат данных');
+    }
+    moscowFeed = data;
+    moscowLoadFailed = false;
+  } catch {
+    moscowLoadFailed = true;
+  } finally {
+    moscowLoading = false;
+    renderMoscow();
+  }
+}
+
 for(let i=0;i<3;i++)addComp();
 render();
 clock();
 setInterval(()=>{
   clock();
+  if (city === moscow) {
+    if (Date.now() >= moscowNextExpiry) renderMoscow();
+    return;
+  }
   const count=visible().length;
   if(count!==visibleCount) {
     visibleCount=count;
