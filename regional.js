@@ -91,7 +91,7 @@ function addLotMarket(parent, item, status) {
   update();
 }
 
-function renderRegionalLot(parent, item, status, index) {
+function renderRegionalLot(parent, item, status, index, reason) {
   const details = moscowText(parent, 'details', '');
   details.id = 'regional-lot-' + index;
   const summary = moscowText(details, 'summary', 'Документы, кадастр и ПЗЗ');
@@ -106,7 +106,7 @@ function renderRegionalLot(parent, item, status, index) {
     ['Зона / подзона', evidence.zone], ['Редакция ПЗЗ', evidence.revision],
     ['Фрагмент карты', evidence.mapExcerpt], ['Основные ВРИ', evidence.primaryUses?.join(', ')],
     ['Регламент, страница и выдержка', evidence.regulationExcerpt],
-    ['Проверено', regionalDate(item.checkedAt)], ['Причина решения', item.reason]
+    ['Проверено', regionalDate(item.checkedAt)], ['Причина решения', reason]
   ];
   const list = moscowText(details, 'dl', '');
   for (const [label, value] of fields) {
@@ -134,9 +134,19 @@ function regionalDate(value) {
   return Number.isFinite(Date.parse(value)) ? formatMoscow(value) : '';
 }
 
-function renderStatus(parent, status) {
+function regionalDecisionReason(item, status) {
+  if (status !== 'Не подходит') return item.reason || '';
+  if (item.decision === 'excluded' && item.reason) return item.reason;
+  const end = regionalDate(item.endsAt);
+  return end && Date.parse(item.endsAt) <= Date.now()
+    ? 'Приём заявок завершился ' + end + '.'
+    : item.reason || 'Основание исключения не указано в карточке.';
+}
+
+function renderStatus(parent, status, reason) {
   const badge = moscowText(parent, 'span', status);
   badge.className = status === 'Не подходит' ? 'status excluded' : 'status';
+  if (status === 'Не подходит') moscowText(parent, 'p', reason);
 }
 
 function renderRegional(force = true) {
@@ -148,7 +158,7 @@ function renderRegional(force = true) {
   const rows = (group?.lots || []).map(item => {
     const status = regionalStatus(item, now);
     const label = (stale || group.state === 'error') && status === 'Предварительно подходит' ? 'Ручная проверка' : status;
-    return [item, label];
+    return [item, label, regionalDecisionReason(item, label)];
   });
   const matches = rows.filter(([, status]) => status === 'Предварительно подходит');
   const review = rows.filter(([, status]) => status === 'Ручная проверка');
@@ -178,7 +188,7 @@ function renderRegional(force = true) {
   const results = qs('results');
   results.replaceChildren();
   if (!matches.length) moscowText(results, 'p', stale || group?.state !== 'ok'
-    ? 'Подтверждённых лотов по доступным источникам пока нет.'
+    ? 'В текущей выборке нет подтверждённых лотов. Охват источников неполный.'
     : 'В проверенном источнике нет лотов, прошедших все условия.').className = 'empty';
 
   if (view === 'table' && regionalRows.length) {
@@ -188,31 +198,31 @@ function renderRegional(force = true) {
     const head = moscowText(moscowText(table, 'thead', ''), 'tr', '');
     for (const label of ['Лот', 'Земля', 'Цена', 'Решение', 'Источники']) moscowText(head, 'th', label);
     const body = moscowText(table, 'tbody', '');
-    for (const [index, [item, status]] of regionalRows.entries()) {
+    for (const [index, [item, status, reason]] of regionalRows.entries()) {
       const row = moscowText(body, 'tr', '');
       const lot = moscowText(row, 'td', item.title);
       moscowText(lot, 'p', item.address).className = 'muted';
       moscowText(row, 'td', areaText(item.area));
       moscowText(row, 'td', Number.isFinite(item.price) ? money(item.price) : '—');
-      renderStatus(moscowText(row, 'td', ''), status);
+      renderStatus(moscowText(row, 'td', ''), status, reason);
       const cell = moscowText(row, 'td', '');
       cell.className = 'row-links';
-      renderRegionalLot(cell, item, status, index);
+      renderRegionalLot(cell, item, status, index, reason);
     }
     return;
   }
 
-  for (const [index, [item, status]] of regionalRows.entries()) {
+  for (const [index, [item, status, reason]] of regionalRows.entries()) {
     const record = moscowText(results, 'article', '');
     const heading = moscowText(record, 'div', '');
     heading.className = 'card-top';
     moscowText(heading, 'h2', item.title);
-    renderStatus(heading, status);
+    renderStatus(moscowText(heading, 'div', ''), status, reason);
     moscowText(record, 'p', [item.address, item.number].filter(Boolean).join(' · ')).className = 'muted';
     moscowText(record, 'p', [Number.isFinite(item.price) ? money(item.price) : '',
       item.area == null ? '' : areaText(item.area), regionalDate(item.endsAt)].filter(Boolean).join(' · '));
-    moscowText(record, 'p', item.reason || '');
-    renderRegionalLot(record, item, status, index);
+    if (status !== 'Не подходит' && reason) moscowText(record, 'p', reason);
+    renderRegionalLot(record, item, status, index, reason);
   }
 }
 
@@ -221,9 +231,9 @@ function regionalExportRows() {
     ['Территория', 'Лот', 'Номер', 'Адрес', 'Статус', 'Причина', 'Цена, ₽', 'Земля, м²', 'Приём до', 'КН здания',
       'КН земли', 'Собственник', 'Категория земли', 'Документ', 'Дата документа', 'Выдержка', 'Источники', 'Зона',
       'Карта', 'Регламент', 'Основные ВРИ', 'Проверено', 'Средняя цена аналогов', 'Разница'],
-    ...regionalRows.map(([item, status]) => {
+    ...regionalRows.map(([item, status, reason]) => {
       const market = regionalMarket(item);
-      return [city, item.title, item.number, item.address, status, item.reason, item.price, item.area, regionalDate(item.endsAt),
+      return [city, item.title, item.number, item.address, status, reason, item.price, item.area, regionalDate(item.endsAt),
         item.buildingCad, item.landCad, item.owner, item.landCategory, item.document, item.documentDate, item.excerpt,
         [item.source, item.reference, item.documentUrl].filter(Boolean).join(' '), item.pzz?.zone, item.pzz?.mapUrl,
         item.pzz?.regulationUrl, item.pzz?.primaryUses?.join(', '), regionalDate(item.checkedAt), market?.average, market?.difference]
