@@ -637,7 +637,10 @@
           "landCategory": "Земли населённых пунктов",
           "pzz": {
             "regulationUrl": "https://www.avr43.ru/build/kasp.html",
-            "boundaryUrl": "https://nspd.gov.ru/map"
+            "boundaryUrl": "https://lotprofit.ru/api/document/6ae987a1606d984ced8ada51?name=%D0%92%D1%8B%D0%BF%D0%B8%D1%81%D0%BA%D0%B0+%D0%95%D0%93%D0%A0%D0%9D.+430636030346.pdf",
+            "mapUrl": "https://disk.yandex.com/d/8QI3FuXc3MQcui/kasp/pzz",
+            "revision": "Постановление № 55 от 22.12.2021, опубликованы изменения 2023–2024 гг.",
+            "mapExcerpt": "Координаты границ подтверждены выпиской ЕГРН от 26.06.2026, лист 8. Карта поселения опубликована в разделе «Карты». Однозначное совмещение границ участка с территориальной зоной пока не подтверждено."
           }
         },
         {
