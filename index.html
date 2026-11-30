@@ -12,6 +12,9 @@
 #results article+article{margin-top:12px} #results dd{margin:0 0 6px;overflow-wrap:anywhere}
 #results details form{justify-content:flex-start} #results details input{min-width:0;max-width:100%;padding:7px 9px}
 #results .row-links details{margin:0;padding:0;border:0}
+.status.excluded{background:#fce8e6;color:#9f1c20}
+#review-note{margin-top:8px;display:block}
+#review-note[hidden]{display:none}
 </style>
 
 <main>
@@ -35,6 +38,7 @@
       <dl class="stats"><div><dt id="active-label">Приём по срокам из источников</dt><dd id="active-count">0</dd></div><div><dt>Нам интересно</dt><dd id="interest-count">0</dd></div></dl>
       <div class="distribution" id="distribution" aria-hidden="true"></div>
       <small id="distribution-note" aria-live="polite"></small>
+      <small id="review-note" hidden>Ручная проверка — для решения нужны документы или сверка источников. Причина указана в карточке.</small>
 
     </aside>
   </div>
@@ -210,6 +214,7 @@ function renderMoscow() {
   qs('count').textContent = 'Подтверждено: ' + confirmed.length;
   qs('active-count').textContent = confirmed.length;
   qs('distribution-note').textContent = 'Ручная проверка: ' + review.length;
+  qs('review-note').hidden = review.length === 0;
   qs('moscow-freshness').textContent = moscowLoadFailed ? 'Файл данных пока недоступен.' :
     !moscowFeed ? 'Загружаю данные…' : stale ? 'Последняя сверка устарела. Выдача скрыта.' :
     moscowFeed.state === 'ok' ? 'Источники проверены по результатам поиска.' : 'Источники проверены частично. Выдача может быть неполной.';

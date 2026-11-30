@@ -134,6 +134,11 @@ function regionalDate(value) {
   return Number.isFinite(Date.parse(value)) ? formatMoscow(value) : '';
 }
 
+function renderStatus(parent, status) {
+  const badge = moscowText(parent, 'span', status);
+  badge.className = status === 'Не подходит' ? 'status excluded' : 'status';
+}
+
 function renderRegional(force = true) {
   if (!priorityCities.includes(city)) return;
   const now = Date.now();
@@ -163,6 +168,7 @@ function renderRegional(force = true) {
   qs('lot-filters').hidden = false;
   qs('distribution').replaceChildren();
   qs('distribution-note').textContent = 'Ручная проверка · ' + review.length + ' / Отсечено · ' + excluded.length;
+  qs('review-note').hidden = qs('fit').checked || review.length === 0;
   qs('regional-freshness').textContent = regionalFeedError ? 'Не удалось получить новый файл' :
     !group ? 'Загрузка данных…' : group.state === 'error' ? 'Источник временно недоступен' :
     stale ? 'Сверка устарела' : group.state === 'partial' ? 'Частичная сверка' : 'Источники сверены';
@@ -188,7 +194,7 @@ function renderRegional(force = true) {
       moscowText(lot, 'p', item.address).className = 'muted';
       moscowText(row, 'td', areaText(item.area));
       moscowText(row, 'td', Number.isFinite(item.price) ? money(item.price) : '—');
-      moscowText(row, 'td', status);
+      renderStatus(moscowText(row, 'td', ''), status);
       const cell = moscowText(row, 'td', '');
       cell.className = 'row-links';
       renderRegionalLot(cell, item, status, index);
@@ -201,7 +207,7 @@ function renderRegional(force = true) {
     const heading = moscowText(record, 'div', '');
     heading.className = 'card-top';
     moscowText(heading, 'h2', item.title);
-    moscowText(heading, 'span', status).className = 'status';
+    renderStatus(heading, status);
     moscowText(record, 'p', [item.address, item.number].filter(Boolean).join(' · ')).className = 'muted';
     moscowText(record, 'p', [Number.isFinite(item.price) ? money(item.price) : '',
       item.area == null ? '' : areaText(item.area), regionalDate(item.endsAt)].filter(Boolean).join(' · '));
