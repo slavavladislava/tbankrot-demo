@@ -1,11 +1,11 @@
-"""List public candidate notices for the four priority territories."""
+"""List public candidate notices for the Republic of Komi and Kirov Oblast."""
 import json
 import re
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlencode
 from urllib.request import urlopen
 
-REGIONS = {"11": ("Сыктывкар", "Ухта"), "29": ("Коряжма",), "52": ("Нижегородская область",)}
+REGIONS = {"11": "Республика Коми", "43": "Кировская область"}
 GIS = "https://torgi.gov.ru/new"
 INDEX = "https://torgiopen.ru"
 METHOD = "продажа по минимально допустимой цене"
@@ -17,15 +17,6 @@ def get(url, **params):
         url += "?" + urlencode(params)
     with urlopen(url, timeout=15) as response:
         return json.load(response)
-
-
-def territory(code, address):
-    if code == "52":
-        return REGIONS[code][0]
-    for name in REGIONS[code]:
-        if re.search(r"\b" + name.lower().rstrip("а") + r"\w*\b", address.lower()):
-            return name
-    return None
 
 
 def pages(url, params, start, counts, items):
@@ -54,7 +45,7 @@ def official(code):
                "source": GIS + "/public/lots/lot/" + ident,
                "detailApi": GIS + "/api/public/lotcards/" + ident,
                "cadastralHints": list(dict.fromkeys(CADASTRAL.findall(title + " " + description))),
-               "territoryHint": territory(code, title + " " + description),
+               "territoryHint": REGIONS[code],
                "startsAt": item.get("biddStartTime"), "endsAt": item.get("biddEndTime"),
                "officialStatus": item.get("lotStatus")}
 
@@ -66,13 +57,12 @@ def indexed(code):
         title = item.get("title") or ""
         description = item.get("description") or ""
         address = item.get("address") or ""
-        name = territory(code, address or (title + " " + description))
         source = item.get("primarySourceUrl") or ""
-        if not name or item.get("transactionType") == "rent" or not source.startswith(GIS + "/public/lots/lot/"):
+        if item.get("transactionType") == "rent" or not source.startswith(GIS + "/public/lots/lot/"):
             continue
         ident = source.rsplit("/", 1)[-1]
         # The index sometimes labels stage 3 as an auction. Preserve it as a lead only.
-        yield {"number": ident, "territoryHint": name, "title": title, "address": address,
+        yield {"number": ident, "territoryHint": REGIONS[code], "title": title, "address": address,
                "source": source, "indexUrl": INDEX + "/api/lots/" + item["id"],
                "indexMethod": item.get("auctionForm"), "indexStatus": item.get("status"),
                "cadastralHints": list(dict.fromkeys(CADASTRAL.findall(title + " " + description))),
@@ -90,5 +80,5 @@ def scan(code):
 
 
 if __name__ == "__main__":
-    with ThreadPoolExecutor(max_workers=3) as pool:
+    with ThreadPoolExecutor(max_workers=len(REGIONS)) as pool:
         print(json.dumps(list(pool.map(scan, REGIONS)), ensure_ascii=False, indent=2))
