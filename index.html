@@ -9,210 +9,65 @@
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important}}
 @media(max-width:850px){.layout{grid-template-columns:1fr}.insights{position:static}.hero{padding-top:26px}main{padding-inline:22px}}
 @media(max-width:490px){main{padding-inline:13px}.comp{grid-template-columns:minmax(0,1fr) 105px}article,.insights,.market{padding:15px}}
+#results article+article{margin-top:12px} #results dd{margin:0 0 6px;overflow-wrap:anywhere}
+#results details form{justify-content:flex-start} #results details input{min-width:0;max-width:100%;padding:7px 9px}
+#results .row-links details{margin:0;padding:0;border:0}
 </style>
 
 <main>
-  <header><span class="brand">Реестр лотов</span><small>Прототип · Т-Банкрот</small></header>
+  <header><span class="brand">Реестр лотов</span><small>Т-Банкрот</small></header>
   <div class="hero"><h1>Поиск объектов на торгах</h1><p class="muted">Действующие лоты, карта ПЗЗ и сравнение с рынком</p></div>
   <div class="layout">
     <div>
       <div class="bar">
-        <form id="search-form"><label for="city">Регион или город</label><select id="city"><option>Сыктывкар</option><option>Ухта</option><option>Сосногорск</option><option>Нижегородская область</option><option>Московская область</option></select><button class="primary">Показать лоты</button></form>
+        <form id="search-form"><label for="city">Регион или город</label><select id="city"><option>Сыктывкар</option><option>Ухта</option><option>Коряжма</option><option>Нижегородская область</option><option>Московская область</option></select><button class="primary">Показать лоты</button></form>
         <button id="export" type="button">Выгрузить Excel</button>
       </div>
       <div class="filters" id="lot-filters"><div class="mode"><button type="button" data-view="cards" aria-pressed="true">Карточки</button><button type="button" data-view="table" aria-pressed="false">Таблица</button><label><input id="fit" type="checkbox"> По критериям</label></div><small id="count" aria-live="polite"></small></div>
       <div id="results"></div>
-      <section class="market" id="market"><h2>Аналоги на Авито</h2><p class="muted">Режим MVP. Добавь ссылки на сопоставимые предложения и полные цены объектов. Для выбранного реального лота расчёт справочный, поскольку он отсечён по площади.</p>
-        <div id="comps" class="comps"></div><button id="add" type="button">Добавить аналог</button> <a target="_blank" rel="noopener" href="https://www.avito.ru/syktyvkar/kommercheskaya_nedvizhimost">Открыть Авито</a><p id="market-out" aria-live="polite"></p>
-      </section>
     </div>
     <aside class="insights" aria-label="Аналитика выдачи">
       <div class="aside-top"><h2>Аналитика</h2><small id="scope"></small></div>
       <div class="time"><small>Последняя сверка источников</small><strong id="snapshot">27 ноября 2026</strong></div>
       <div class="time"><small>Текущее время · Москва</small><strong id="clock"></strong></div>
-      <div class="time" id="snapshot-mode"><small>Обновление данных</small><strong>Снимок тестового поиска</strong><small>Результаты добавляются при обновлении сайта.</small></div>
+      <div class="time" id="snapshot-mode"><small>Обновление данных</small><strong>Ежедневно в 09:00 МСК</strong><small id="regional-freshness" aria-live="polite"></small><small id="regional-note"></small></div>
       <div class="time" id="moscow-mode" hidden><small>Автообновление · Московская область</small><strong id="moscow-freshness" aria-live="polite"></strong></div>
-      <dl class="stats"><div><dt id="active-label">Приём по срокам из источников</dt><dd id="active-count">0</dd></div><div><dt>Нам интересно</dt><dd id="interest-count">0</dd><small id="sample-count" hidden>+1 тестовый</small></div></dl>
+      <dl class="stats"><div><dt id="active-label">Приём по срокам из источников</dt><dd id="active-count">0</dd></div><div><dt>Нам интересно</dt><dd id="interest-count">0</dd></div></dl>
       <div class="distribution" id="distribution" aria-hidden="true"></div>
       <small id="distribution-note" aria-live="polite"></small>
-      <div class="scenario"><label><input id="example" type="checkbox"> Показать тестовый лот</label><br><small>Учебный пример для проверки подсветки.</small></div>
+
     </aside>
   </div>
 </main>
+<script src="./regional.js"></script>
 <script>
-const official = "https://xn--80adxb5abi4ec.xn--p1ai/press-center/advertisement/ministerstvo-imushchestvennykh-i-zemelnykh-otnosheniy-respubliki-komi-informiruet-o-provedenii-prodazhi-po-minimalno-dopustimoy-tsene-ao-rossiyskiy-auktsionnyy-dom-_363094/";
-const pzz = "https://xn--80adxb5abi4ec.xn--p1ai/administration/upravlenie-arkhitektury-gorodskogo-stroitelstva-i-zemlepolzovaniya/gradostroitelnoe-zonirovanie/53-reshenie-soveta-mo-go-syktyvkar-ot-12-11-2026-07-2026-147/";
-const map = "https://xn--80adxb5abi4ec.xn--p1ai/upload/iblock/139/g6y02mlxbnoogkamd1m95g6zjfxn81ys/%D0%A1%D1%82.1%20%D0%B3%D0%BB.16.%20%D0%9A%D0%B0%D1%80%D1%82%D0%B0%20%D0%B3%D1%80%D0%B0%D0%B4.%20%D0%B7%D0%BE%D0%BD%D0%B8%D1%80%D0%BE%D0%B2%D0%B0%D0%BD%D0%B8%D1%8F.JPG";
-const cad = '11:05:0107009:10';
-const lot = {
-  title:'База «Юный турист»', address:'Сыктывкар, ул. Поселковая, д. 1', number:'21000002210000010626 · лот 1',
-  price:123449.90, area:1775, building:433.7, deadline:'21.01.2027', status:'Не подходит', owner:'Республика Коми',
-  reason:'Участок 1 775 м² при минимуме 2 400 м². Коды зоны и основные ВРИ требуют проверки по карте и регламенту.',
-  sourceDate:'20.11.2026', landCad:cad, activeUntil:'2027-01-21T15:00:00+03:00'
-};
-const nizhegorod = 'Нижегородская область';
-const regionalLots = {
-  'Сыктывкар': [lot],
-  [nizhegorod]: [
-    {
-      title:'Механическая мастерская', address:'Богородский муниципальный округ, д. Ключищи',
-      number:'21000010710000000797', buildingCad:'52:24:0150301:516', building:405.1,
-      price:11596.30, deadline:'17.01.2027, 23:59 МСК (по копии карточки)',
-      activeUntil:'2027-01-17T23:59:00+03:00', status:'Ручная проверка', sourceDate:'06.11.2026',
-      source:'https://torgi.gov.ru/new/public/notices/view/21000010710000000797',
-      document:'Извещение ГИС Торги', excerpt:'механическая мастерская (нежилое)',
-      reason:'Нужно подтвердить, входит ли земля в лот, и получить её кадастровый номер, площадь и категорию. Без них проверка ПЗЗ и основных ВРИ приостановлена.',
-      next:'Нужны информационное сообщение организатора или решение о приватизации № 132. После подтверждения участка нужно сверить карту ПЗЗ и основные ВРИ.'
-    },
-    {
-      title:'Административное здание', address:'Большемурашкинский муниципальный округ, с. Рождествено, ул. Набережная, 11',
-      number:'22000049590000000117', buildingCad:'52:31:0090005:450', landCad:'52:31:0090005:207',
-      building:537.4, area:4129, price:114215, deadline:'23.11.2026, 17:00 МСК',
-      activeUntil:'2026-11-23T17:00:00+03:00', status:'Не подходит',
-      source:'https://torgi.gov.ru/new/public/notices/view/22000049590000000117',
-      document:'Открытая копия извещения ГИС Торги', excerpt:'земли населённых пунктов, под административным зданием',
-      reason:'Участок проходит по площади. Приём завершён 23.11.2026 в 17:00 МСК, хотя копия карточки показывала «Приём заявок».'
-    }
-  ]
-};
-let city='Сыктывкар';
-let view='cards';
-let visibleCount=0;
-const qs=id=>document.getElementById(id);
-const money=amount=>new Intl.NumberFormat('ru-RU',{style:'currency',currency:'RUB',maximumFractionDigits:2}).format(amount);
-const num=amount=>amount.toLocaleString('ru-RU');
-const areaText=amount=>amount == null ? 'Не подтверждена' : num(amount)+' м²';
-const isActive=item=>new Date()<new Date(item.activeUntil);
-const hrefs=[
-  ['ГИС Торги','https://torgi.gov.ru/new/public/lots/lot/21000002210000010626_1'],
-  ['Сообщение о продаже',official],
-  ['ПЗЗ и регламент',pzz],
-  ['Карта зонирования',map],
-  ['Кадастровая карта','https://nspd.gov.ru/map']
-];
-const links=hrefs.map(([title,url])=>`<a href="${url}" target="_blank" rel="noopener">${title}</a>`).join('');
-const sample = {
-  title:'Нежилое здание с участком', address:'Сыктывкар · тестовые данные', area:3200,
-  building:300, price:800000, deadline:'Условный срок', med:2450000, zone:'Ж-2', use:'2.1',
-  reason:'Учебные данные: площадь и основной ВРИ проходят, разница с медианой выше порога.'
-};
-function fitting(item) {
-  return item.area>=2400 && ['2.1','2.2','13.2'].includes(item.use);
-}
-function interesting(item) {
-  return fitting(item) && Math.round((item.med-item.price)*100)>100000000;
-}
-function pill(item) {
-  const interest=interesting(item);
-  return '<span class="status'+(interest?' interest':'')+'">'+(interest?'Нам интересно':item.status||'Ручная проверка')+'</span>';
-}
-function metric(name,value) {
-  return '<div><dt>'+name+'</dt><dd>'+value+'</dd></div>';
-}
-function regionalDetails(item) {
-  const date=item.sourceDate?' от '+item.sourceDate:'';
-  return '<section><h3>Документ и участок</h3><p>'+item.document+date+'. Выдержка — «'+item.excerpt+'».</p>'+
-    '<p>Кадастровый номер здания: '+item.buildingCad+'. Участок: '+(item.landCad||'кадастровый номер не подтверждён')+'.</p>'+
-    '<div class="links"><a href="'+item.source+'" target="_blank" rel="noopener">Открыть извещение</a></div></section>'+
-    (item.next?'<section><h3>Что проверить дальше</h3><p>'+item.next+'</p></section>':'');
-}
-function card(item,id) {
-  const demo=item===sample;
-  const summary=demo?'<p class="testing-label">Тестовый лот · без реального извещения</p>':'';
-  const sourceInfo=demo?
-    '<section><h3>ПЗЗ и рынок</h3><p>В учебном наборе зона '+sample.zone+', основной ВРИ '+sample.use+'. Условная медиана '+money(sample.med)+'.</p></section>':item!==lot?regionalDetails(item):
-    '<section><h3>Объект и собственность</h3><p>Земля <strong>'+cad+'</strong>. Здание 11:05:0107009:145. Собственность — '+lot.owner+'.</p>'+
-    '<p>Сообщение МИЗО от '+lot.sourceDate+': «продажа по минимально допустимой цене», участок 1 775 ± 15 м².</p></section>'+
-    '<section><h3>Земля и ПЗЗ</h3><p>Категория земли, зона и ВРИ участка по ЕГРН требуют сверки. В регламенте проверяем основные 2.1, 2.2 или 13.2.</p>'+
-    '<p>Решение Совета от 12.11.2026 № 07/2026-147. Нужны границы участка и соответствующий фрагмент карты.</p><div class="links">'+links+'</div></section>'+
-    '<section><h3>Срок и документы</h3><p>МИЗО указывает 15:00, копия ГИС Торги — 17:00 МСК. До сверки с ЭТП в выдаче используется более раннее время.</p></section>'+
-    '<section><h3>Цены аналогов</h3><p id="detail-market"></p></section>';
-  return '<article class="'+(interesting(item)?'interest-card':'')+'">'+summary+
-    '<div class="card-top"><div><h2>'+item.title+'</h2><p class="muted">'+item.address+(demo?'':' · '+item.number)+'</p></div>'+pill(item)+'</div>'+
-    '<dl class="metrics">'+metric('Минимальная цена',money(item.price))+metric('Земля',areaText(item.area))+metric('Здание',num(item.building)+' м²')+metric('Приём до',item.deadline)+(demo?metric('Разница',money(item.med-item.price)):'')+'</dl>'+
-    '<p>'+item.reason+'</p><details id="detail-'+id+'"><summary>Все сведения по лоту</summary>'+sourceInfo+'</details></article>';
-}
-function visible() {
-  const items=(regionalLots[city]||[]).filter(item=>city===nizhegorod || isActive(item));
-  if(qs('fit').checked) return (city==='Сыктывкар' && qs('example').checked) ? [sample] : items.filter(fitting);
-  if(city==='Сыктывкар' && qs('example').checked) items.push(sample);
-  return items;
-}
+let city = 'Сыктывкар';
+let view = 'cards';
+const qs = id => document.getElementById(id);
+const money = amount => new Intl.NumberFormat('ru-RU', {style:'currency', currency:'RUB', maximumFractionDigits:2}).format(amount);
+const areaText = amount => amount == null ? 'Требует подтверждения' : amount.toLocaleString('ru-RU') + ' м²';
+
 function render() {
-  const isMoscow = city === moscow;
-  qs('snapshot-mode').hidden = isMoscow;
-  qs('moscow-mode').hidden = !isMoscow;
-  qs('lot-filters').hidden = isMoscow;
-  qs('active-label').textContent = isMoscow ? 'Предварительно подходят' : 'Приём по срокам из источников';
-  if (isMoscow) {
-    qs('market').hidden = true;
-    qs('export').disabled = true;
-    qs('scope').textContent = city;
-    qs('example').closest('.scenario').hidden = true;
-    qs('sample-count').hidden = true;
-    qs('interest-count').textContent = '—';
-    qs('distribution').replaceChildren();
-    renderMoscow();
+  if (priorityCities.includes(city)) {
+    renderRegional();
     return;
   }
-  const items=visible();
-  visibleCount=items.length;
-  const real=items.filter(item=>item!==sample);
-  const matching=items.filter(item=>item!==sample && interesting(item)).length;
-  qs('count').textContent=items.length?'В выдаче: '+items.length+(items.includes(sample)?' · включая тестовый':''):'0 лотов в выдаче';
-  qs('market').hidden=!items.includes(lot);
-  qs('export').disabled=!real.length;
-  qs('scope').textContent=city;
-  qs('snapshot').textContent=regionalLots[city]?'27 ноября 2026':'Данных пока нет';
-  qs('example').closest('.scenario').hidden=city!=='Сыктывкар';
-  qs('active-count').textContent=real.filter(isActive).length;
-  qs('interest-count').textContent=matching;
-  qs('sample-count').hidden=!items.includes(sample) || !interesting(sample);
-  qs('distribution').innerHTML=items.map(item=>'<span class="'+(interesting(item)?'interest':'')+'" style="width:'+100/items.length+'%"></span>').join('');
-  qs('distribution-note').textContent=items.includes(sample)?'Подсветка показана на тестовых данных.':city===nizhegorod?'0 подтверждённых совпадений. Ключищи — ручная проверка, Рождествено — приём завершён.':real.length?'Реальный лот отсечён по площади.':'В текущей выборке нет активных лотов.';
-  qs('results').innerHTML=!items.length?'<p class="empty">'+(regionalLots[city]?'В выборке нет лотов для текущего фильтра.':'Для этой территории данные в прототип не загружены.')+'</p>':
-    view==='cards'?items.map(card).join(''):
-    '<div class="table-wrap"><table><thead><tr><th>Лот</th><th>Земля</th><th>Цена</th><th>Приём до</th><th>Решение</th></tr></thead><tbody>'+
-    items.map((item,id)=>'<tr><td><button class="link-button" type="button" data-card="'+id+'">'+item.title+'</button>'+(item===sample?' <small>Тестовый</small>':'<br><small>'+item.address+'</small>')+'</td><td>'+areaText(item.area)+'</td><td>'+money(item.price)+'</td><td>'+item.deadline+'</td><td>'+pill(item)+'</td></tr>').join('')+
-    '</tbody></table></div>';
-  renderMarket();
+  qs('snapshot-mode').hidden = true;
+  qs('moscow-mode').hidden = false;
+  qs('lot-filters').hidden = true;
+  qs('active-label').textContent = 'Предварительно подходят';
+  qs('export').disabled = true;
+  qs('scope').textContent = city;
+  qs('interest-count').textContent = '—';
+  qs('distribution').replaceChildren();
+  renderMoscow();
 }
+
 function clock() {
   const now=new Date();
   const options={timeZone:'Europe/Moscow',dateStyle:'medium',timeStyle:'short'};
   qs('clock').textContent=new Intl.DateTimeFormat('ru-RU',{...options,timeStyle:'medium'}).format(now);
 
-}
-function addComp(){
-  const row=document.createElement('div');
-  row.className='comp';
-  row.innerHTML='<input type="url" aria-label="Ссылка на объявление" placeholder="Ссылка на объявление"><input type="number" aria-label="Цена, ₽" placeholder="Цена, ₽" min="1" step="0.01">';
-  qs('comps').append(row);
-}
-function comparison(){
-  const unique=new Map();
-  for(const row of qs('comps').children){
-    const [link,price]=row.querySelectorAll('input');
-    if(!(Number(price.value)>0)) continue;
-    try {
-      const url=new URL(link.value);
-      if(/^https?:$/.test(url.protocol)&&/(^|\.)avito\.ru$/i.test(url.hostname)&&url.pathname!=='/') unique.set(url.pathname.replace(/\/$/,''),Number(price.value));
-    } catch {}
-  }
-  const values=[...unique.values()].sort((a,b)=>a-b);
-  if(values.length<3) return {count:values.length};
-  const mid=Math.floor(values.length/2);
-  const median=values.length%2?values[mid]:(values[mid-1]+values[mid])/2;
-  return {count:values.length,median,gap:median-lot.price};
-}
-function renderMarket(){
-  const m=comparison();
-  const message=m.median?
-    `Медиана ${money(m.median)} · разница ${money(m.gap)} · аналогов ${m.count}. ${m.gap>1e6?'Порог разницы пройден.':'Порог разницы не пройден.'} Решение по лоту: «не подходит» по площади.`:
-    `Аналогов с ценой и ссылкой: ${m.count} из 3. Для расчёта нужно минимум три объявления.`;
-  qs('market-out').textContent=message;
-  const detail=qs('detail-market');
-  if(detail) detail.textContent=message;
 }
 const xml=s=>String(s).replace(/[<>&"']/g,c=>({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;',"'":'&apos;'})[c]);
 function zip(entries){
@@ -238,17 +93,7 @@ function zip(entries){
   e.setUint32(0,0x06054b50,true);e.setUint16(8,dir.length,true);e.setUint16(10,dir.length,true);e.setUint32(12,dirSize,true);e.setUint32(16,offset,true);
   return new Blob([...parts,...dir,end],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
 }
-function exportBook(){
-  const m=comparison();
-  const rows=[
-    ['Лот','Адрес','Участок','Площадь земли, м²','Минимальная цена, ₽','Приём до','Статус','Причина','Медиана, ₽','Разница, ₽','Извещение','Дата сообщения','ПЗЗ','Карта','Документ','Выдержка'],
-    ...visible().filter(item=>item!==sample).map(item=>[
-      item.title,item.address,item.landCad??'',item.area??'',item.price,item.deadline,item.status,item.reason,
-      item===lot?m.median??'':'',item===lot?m.gap??'':'',item.source??hrefs[0][1],item.sourceDate??'',
-      item===lot?pzz:'',item===lot?map:'',item.document??'Сообщение МИЗО',
-      item.excerpt??'продажа по минимально допустимой цене, участок 1 775 ± 15 м²'
-    ])
-  ];
+function exportBook(rows){
   const pkg='http://schemas.openxmlformats.org/package/2006/relationships';
   const rel='http://schemas.openxmlformats.org/officeDocument/2006/relationships';
   const sheet='http://schemas.openxmlformats.org/spreadsheetml/2006/main';
@@ -257,13 +102,17 @@ function exportBook(){
     '_rels/.rels':`<Relationships xmlns="${pkg}"><Relationship Id="rId1" Type="${rel}/officeDocument" Target="xl/workbook.xml"/></Relationships>`,
     'xl/workbook.xml':`<workbook xmlns="${sheet}" xmlns:r="${rel}"><sheets><sheet name="Лоты" sheetId="1" r:id="rId1"/></sheets></workbook>`,
     'xl/_rels/workbook.xml.rels':`<Relationships xmlns="${pkg}"><Relationship Id="rId1" Type="${rel}/worksheet" Target="worksheets/sheet1.xml"/></Relationships>`,
-    'xl/worksheets/sheet1.xml':`<worksheet xmlns="${sheet}"><sheetData>${rows.map((row,i)=>`<row r="${i+1}">${row.map((value,j)=>{const cell=String.fromCharCode(65+j)+(i+1);return typeof value==='number'?`<c r="${cell}"><v>${value}</v></c>`:`<c r="${cell}" t="inlineStr"><is><t>${xml(value)}</t></is></c>`;}).join('')}</row>`).join('')}</sheetData></worksheet>`
+    'xl/worksheets/sheet1.xml':`<worksheet xmlns="${sheet}"><sheetData>${rows.map((row,i)=>`<row r="${i+1}">${row.map((value,j)=>{const cell=(j<26?String.fromCharCode(65+j):'A'+String.fromCharCode(65+j-26))+(i+1);return typeof value==='number'?`<c r="${cell}"><v>${value}</v></c>`:`<c r="${cell}" t="inlineStr"><is><t>${xml(value)}</t></is></c>`;}).join('')}</row>`).join('')}</sheetData></worksheet>`
   });
 }
 qs('export').onclick=()=>{
-  if(!visible().some(item=>item!==sample)) return;
-  const url=URL.createObjectURL(exportBook()), a=document.createElement('a');
-  a.href=url;a.download=city===nizhegorod?'tbankrot-nizhny-novgorod.xlsx':'tbankrot-syktyvkar.xlsx';a.click();setTimeout(()=>URL.revokeObjectURL(url),500);
+  if (!regionalRows.length || !priorityCities.includes(city)) return;
+  const url = URL.createObjectURL(exportBook(regionalExportRows()));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'Лоты — ' + city + '.xlsx';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 500);
 };
 qs('search-form').onsubmit = event => {
   event.preventDefault();
@@ -273,22 +122,11 @@ qs('search-form').onsubmit = event => {
   if (city === moscow) {
     refreshMoscow();
     moscowTimer = setInterval(refreshMoscow, refreshPeriodMs);
+  } else {
+    refreshRegional();
   }
 };
 qs('fit').onchange=render;
-qs('example').onchange=render;
-qs('results').onclick=event=>{
-  const target=event.target.closest('button[data-card]');
-  if(!target) return;
-  view='cards';
-  for(const tab of document.querySelectorAll('[data-view]'))tab.setAttribute('aria-pressed',String(tab.dataset.view===view));
-  render();
-  const detail=qs('detail-'+target.dataset.card);
-  if(detail){
-    detail.open=true;
-    detail.querySelector('summary').focus();
-  }
-};
 for(const button of document.querySelectorAll('[data-view]')){
   button.onclick=()=>{
     view=button.dataset.view;
@@ -296,8 +134,6 @@ for(const button of document.querySelectorAll('[data-view]')){
     render();
   };
 }
-qs('add').onclick=addComp;
-qs('comps').oninput=renderMarket;
 
 const moscow = 'Московская область';
 const refreshPeriodMs = 5 * 60 * 1000;
@@ -429,19 +265,18 @@ async function refreshMoscow() {
   }
 }
 
-for(let i=0;i<3;i++)addComp();
 render();
+refreshRegional();
+setInterval(refreshRegional, refreshPeriodMs);
 clock();
 setInterval(()=>{
   clock();
-  if (city === moscow) {
-    if (Date.now() >= moscowNextExpiry) renderMoscow();
+  if (priorityCities.includes(city)) {
+    renderRegional(false);
     return;
   }
-  const count=visible().length;
-  if(count!==visibleCount) {
-    visibleCount=count;
-    render();
+  if (city === moscow) {
+    if (Date.now() >= moscowNextExpiry) renderMoscow();
   }
 },1000);
 </script>
