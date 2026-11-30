@@ -50,9 +50,9 @@ def official(code):
                "officialStatus": item.get("lotStatus")}
 
 
-def indexed(code):
+def indexed(code, category):
     for item in pages(INDEX + "/api/lots",
-                      {"region": code, "channel": "gov_property", "category": "real_estate", "pageSize": 100},
+                      {"region": code, "channel": "gov_property", "category": category, "pageSize": 100},
                       1, lambda response: response["meta"]["totalPages"], "items"):
         title = item.get("title") or ""
         description = item.get("description") or ""
@@ -70,12 +70,20 @@ def indexed(code):
 
 
 def scan(code):
-    results = {"regionCode": code, "official": None, "index": None, "errors": {}}
-    for key, reader in (("official", official), ("index", indexed)):
+    results = {"regionCode": code, "official": None, "index": [], "errors": {}}
+    try:
+        results["official"] = list(official(code))
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        results["errors"]["official"] = str(error)
+
+    indexed_by_notice = {}
+    for category in ("real_estate", "land"):
         try:
-            results[key] = list(reader(code))
+            for item in indexed(code, category):
+                indexed_by_notice[item["number"]] = item
         except (OSError, ValueError, KeyError, TypeError) as error:
-            results["errors"][key] = str(error)
+            results["errors"]["index:" + category] = str(error)
+    results["index"] = list(indexed_by_notice.values())
     return results
 
 

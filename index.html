@@ -26,12 +26,12 @@
         <form id="search-form"><label for="city">Регион</label><select id="city"><option>Республика Коми</option><option>Кировская область</option></select><button class="primary">Показать лоты</button></form>
         <button id="export" type="button">Выгрузить Excel</button>
       </div>
-      <div class="filters" id="lot-filters"><div class="mode"><button type="button" data-view="cards" aria-pressed="true">Карточки</button><button type="button" data-view="table" aria-pressed="false">Таблица</button><label><input id="fit" type="checkbox"> По критериям</label></div><small id="count" aria-live="polite"></small></div>
+      <div class="filters" id="lot-filters"><div class="mode"><button type="button" data-view="cards" aria-pressed="true">Карточки</button><button type="button" data-view="table" aria-pressed="false">Таблица</button><label for="status-filter">Статус</label><select id="status-filter"><option value="match">Подходят</option><option value="review">На проверке</option><option value="excluded">Не подходят</option><option value="all">Все лоты</option></select></div><small id="count" aria-live="polite"></small></div>
       <div id="results"></div>
     </div>
     <aside class="insights" aria-label="Аналитика выдачи">
       <div class="aside-top"><h2>Аналитика</h2><small id="scope"></small></div>
-      <div class="time"><small>Последняя сверка источников</small><strong id="snapshot">27 ноября 2026</strong></div>
+      <div class="time"><small>Последняя сверка источников</small><strong id="snapshot">Загрузка…</strong></div>
       <div class="time"><small>Текущее время · Москва</small><strong id="clock"></strong></div>
       <div class="time" id="snapshot-mode"><small>Обновление данных</small><strong>Ежедневно в 09:00 МСК</strong><small id="regional-freshness" aria-live="polite"></small><small id="regional-note"></small></div>
       <dl class="stats"><div><dt id="active-label">Приём по срокам из источников</dt><dd id="active-count">0</dd></div><div><dt>Нам интересно</dt><dd id="interest-count">0</dd></div></dl>
@@ -107,7 +107,7 @@ qs('search-form').onsubmit = event => {
   renderRegional();
   refreshRegional();
 };
-qs('fit').onchange = () => renderRegional();
+qs('status-filter').onchange = () => renderRegional();
 for(const button of document.querySelectorAll('[data-view]')){
   button.onclick=()=>{
     view=button.dataset.view;

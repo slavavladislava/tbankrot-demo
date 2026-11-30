@@ -5,18 +5,20 @@ let regionalLoading = false;
 let regionalSignature = '';
 let regionalRows = [];
 const marketByLot = new Map();
+const cadastralNumber = /^\d{2}:\d{2}:\d+:\d+$/;
 
 function regionalStatus(item, now) {
   if (item.decision === 'excluded' || (item.endsAt && Date.parse(item.endsAt) <= now)) {
     return 'Не подходит';
   }
-  const cadastral = /^\d{2}:\d{2}:\d+:\d+$/;
+  const buildings = String(item.buildingCad || '').split(',').map(value => value.trim());
   const starts = Date.parse(item.startsAt);
   const ends = Date.parse(item.endsAt);
   const evidence = item.pzz || {};
   if (item.decision === 'match' && item.method === tradeMethod && item.privatization === true &&
       item.accepting === true && starts <= now && now < ends &&
-      item.area >= 2400 && cadastral.test(item.landCad) && cadastral.test(item.buildingCad) &&
+      Number.isFinite(item.area) && item.area >= 2400 && cadastralNumber.test(item.landCad) &&
+      buildings.every(value => cadastralNumber.test(value)) &&
       Number.isFinite(item.price) && item.price >= 0 && item.source && safeLink(item.source) &&
       item.document && item.documentDate && item.excerpt && item.owner &&
       item.landCategory === 'Земли населённых пунктов' &&
@@ -134,11 +136,16 @@ function regionalDate(value) {
   return Number.isFinite(Date.parse(value)) ? formatMoscow(value) : '';
 }
 
-function regionalDecisionReason(item, status) {
+function freshCheck(value, now) {
+  const checkedAt = Date.parse(value);
+  return Number.isFinite(checkedAt) && now - checkedAt <= maxSnapshotAgeMs && checkedAt <= now + 300000;
+}
+
+function regionalDecisionReason(item, status, now) {
   if (status !== 'Не подходит') return item.reason || '';
   if (item.decision === 'excluded' && item.reason) return item.reason;
   const end = regionalDate(item.endsAt);
-  return end && Date.parse(item.endsAt) <= Date.now()
+  return end && Date.parse(item.endsAt) <= now
     ? 'Приём заявок завершился ' + end + '.'
     : item.reason || 'Основание исключения не указано в карточке.';
 }
@@ -153,20 +160,24 @@ function renderRegional(force = true) {
   if (!priorityRegions.includes(city)) return;
   const now = Date.now();
   const group = regionalFeed?.territories[city];
-  const checkedAt = Date.parse(group?.checkedAt);
-  const stale = !Number.isFinite(checkedAt) || now - checkedAt > maxSnapshotAgeMs || checkedAt > now + 300000;
+  const stale = !freshCheck(group?.checkedAt, now);
   const rows = (group?.lots || []).map(item => {
     const status = regionalStatus(item, now);
-    const label = (stale || group.state === 'error') && status === 'Предварительно подходит' ? 'Ручная проверка' : status;
-    return [item, label, regionalDecisionReason(item, label)];
+    if (status === 'Предварительно подходит' &&
+        (stale || regionalFeedError || group.state === 'error' || !freshCheck(item.checkedAt, now))) {
+      return [item, 'Ручная проверка', 'Нужна свежая сверка статуса приёма и документов.'];
+    }
+    return [item, status, regionalDecisionReason(item, status, now)];
   });
   const matches = rows.filter(([, status]) => status === 'Предварительно подходит');
   const review = rows.filter(([, status]) => status === 'Ручная проверка');
   const excluded = rows.filter(([, status]) => status === 'Не подходит');
-  const signature = JSON.stringify([city, checkedAt, stale, regionalFeedError, ...rows.map(([item, status]) => [item.number, status])]);
+  const signature = JSON.stringify([city, group?.checkedAt, stale, regionalFeedError,
+    ...rows.map(([item, status]) => [item.number, status])]);
   if (!force && regionalSignature === signature) return;
   regionalSignature = signature;
-  regionalRows = qs('fit').checked ? matches : [...matches, ...review, ...excluded];
+  const filter = qs('status-filter').value;
+  regionalRows = {match: matches, review, excluded, all: [...matches, ...review, ...excluded]}[filter] || [];
   qs('scope').textContent = city;
   qs('snapshot').textContent = regionalDate(group?.checkedAt) || 'Данных пока нет';
   qs('active-label').textContent = 'Предварительно подходят';
@@ -177,7 +188,13 @@ function renderRegional(force = true) {
   qs('lot-filters').hidden = false;
   qs('distribution').replaceChildren();
   qs('distribution-note').textContent = 'Ручная проверка · ' + review.length + ' / Отсечено · ' + excluded.length;
-  qs('review-note').hidden = qs('fit').checked || review.length === 0;
+  qs('review-note').hidden = review.length === 0 || !['review', 'all'].includes(filter);
+  for (const option of qs('status-filter').options) {
+    const labels = {match: ['Подходят', matches.length], review: ['На проверке', review.length],
+      excluded: ['Не подходят', excluded.length], all: ['Все лоты', rows.length]};
+    const [label, count] = labels[option.value];
+    option.textContent = label + ' (' + count + ')';
+  }
   qs('regional-freshness').textContent = regionalFeedError ? 'Не удалось получить новый файл' :
     !group ? 'Загрузка данных…' : group.state === 'error' ? 'Источник временно недоступен' :
     stale ? 'Сверка устарела' : group.state === 'partial' ? 'Частичная сверка' : 'Источники сверены';
@@ -186,9 +203,22 @@ function renderRegional(force = true) {
   qs('export').disabled = regionalRows.length === 0;
   const results = qs('results');
   results.replaceChildren();
-  if (!matches.length) appendText(results, 'p', stale || group?.state !== 'ok'
-    ? 'В текущей выборке нет подтверждённых лотов. Охват источников неполный.'
-    : 'В проверенном источнике нет лотов, прошедших все условия.').className = 'empty';
+  if (!group) {
+    appendText(results, 'p', regionalFeedError ? 'Не удалось загрузить подборку.' : 'Загрузка подборки…').className = 'empty';
+    return;
+  }
+  if (!regionalRows.length) {
+    const messages = {
+      match: stale || regionalFeedError || group.state !== 'ok'
+        ? 'Подтверждённых совпадений в текущей выборке нет. Сверка источников неполная или устарела.'
+        : 'В проверенной выдаче нет лотов, прошедших все условия.',
+      review: 'В этом регионе сейчас нет карточек на проверке.',
+      excluded: 'В этом регионе сейчас нет исключённых карточек.',
+      all: 'В текущей выборке пока нет карточек.'
+    };
+    appendText(results, 'p', messages[filter] || messages.all).className = 'empty';
+    return;
+  }
 
   if (view === 'table' && regionalRows.length) {
     const wrap = appendText(results, 'div', '');
