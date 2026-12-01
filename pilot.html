@@ -1,0 +1,297 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Автопроверка лотов</title>
+  <style>
+    :root { color-scheme: light; color: #352920; background: #faf7f3; font: 16px/1.5 system-ui, sans-serif; }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    main { max-width: 1120px; margin: auto; padding: 24px; }
+    h1 { font: normal clamp(2.5rem, 6vw, 4.25rem)/1 Georgia, serif; margin: 24px 0 12px; }
+    h2 { margin-top: 32px; }
+    p { margin: 8px 0; }
+    a { color: #234b64; text-underline-offset: 3px; }
+    button { font: inherit; cursor: pointer; background: #704730; color: white; border: 0; border-radius: 8px; padding: 8px 14px; }
+    button:disabled { opacity: .6; cursor: default; }
+    .bar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
+    #summary { padding: 12px 16px; background: #e4f0f7; border-radius: 10px; }
+    .table { overflow: auto; border: 1px solid #e6ddd6; border-radius: 12px; background: white; }
+    table { width: 100%; min-width: 660px; border-collapse: collapse; text-align: left; }
+    th, td { padding: 12px; vertical-align: top; border-bottom: 1px solid #e6ddd6; }
+    th { background: #f0e8e2; }
+    td:first-child { min-width: 220px; }
+    td:nth-child(3) { min-width: 280px; }
+    small { display: block; color: #645a54; }
+    summary { cursor: pointer; color: #234b64; }
+    details { margin-top: 8px; }
+  </style>
+  <script type="module">
+const query = new URLSearchParams({
+  region: '11,43,52,29',
+  channel: 'gov_property',
+  q: 'минимально допустимой',
+  pageSize: '100'
+});
+const date = new Intl.DateTimeFormat('ru-RU', {
+  dateStyle: 'short', timeStyle: 'short', timeZone: 'Europe/Moscow'
+});
+const quantity = new Intl.NumberFormat('ru-RU');
+const controlIds = ['8101223 (Т-Банкрот)', '21000013520000000256_3'];
+const gisLot = /^https:\/\/torgi\.gov\.ru\/new\/public\/lots\/lot\/(\d+_\d+)$/;
+const landArea = /земельн[а-яё]+\s+участ[а-яё]+[^.;]{0,160}?площадью\s+([\d \u00a0]+(?:[,.]\d+)?)\s*(?:кв\.?\s*м|м²)/giu;
+
+async function readJson(url, timeout = 20000) {
+  const response = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(timeout) });
+  if (!response.ok) throw new Error('HTTP ' + response.status);
+  return response.json();
+}
+
+async function loadCandidates() {
+  const items = new Map();
+  let page = 1;
+  let total;
+  do {
+    const data = await readJson('https://torgiopen.ru/api/lots?' + query + '&page=' + page);
+    if (!Array.isArray(data.items) || !Number.isInteger(data.meta?.totalPages) ||
+        data.meta.totalPages < 0 || data.meta.totalPages > 100) {
+      throw new Error('Неожиданный формат выдачи');
+    }
+    total = data.meta.totalPages;
+    for (const item of data.items) {
+      const number = gisLot.exec(item.primarySourceUrl)?.[1];
+      if (!number || item.transactionType === 'rent') continue;
+      if (item.region?.code === '29' && !/котлас|коряжм/iu.test(item.address || '')) continue;
+      items.set(number, { ...item, number });
+    }
+    page++;
+  } while (page <= total);
+  return [...items.values()];
+}
+
+const saleMethod = 'продажа по минимально допустимой цене';
+const mandatoryUses = ['2.1', '2.2', '13.2'];
+const cadastral = /^\d{2}:\d{2}:\d+:\d+$/;
+
+function officialDetails(item) {
+  return readJson('https://torgi.gov.ru/new/api/public/lotcards/' + item.number, 6500)
+    .then(data => data.id === item.number ? data : null)
+    .catch(() => null);
+}
+
+async function loadOfficialDetails(candidates) {
+  const details = new Map();
+  if (!candidates.length) return details;
+  const first = candidates[0];
+  const probe = await officialDetails(first);
+  if (!probe) return details;
+  details.set(first.number, probe);
+  for (let i = 1; i < candidates.length; i += 4) {
+    await Promise.all(candidates.slice(i, i + 4).map(async item => {
+      const detail = await officialDetails(item);
+      if (detail) details.set(item.number, detail);
+    }));
+  }
+  return details;
+}
+
+function dated(value) {
+  return typeof value === 'string' && /(?:Z|[+-]\d{2}:?\d{2})$/i.test(value) ?
+    Date.parse(value) : NaN;
+}
+
+function evaluate(item, evidence, official, now) {
+  const reasons = [];
+  if (!official && item.auctionForm === 'open_auction') {
+    reasons.push('Индекс помечает карточку как аукцион. Способ продажи требует сверки по действующему извещению.');
+  } else if (!official) {
+    reasons.push('Способ продажи нужно подтвердить по действующему официальному извещению.');
+  }
+  const method = official?.biddForm?.name?.trim();
+  const kind = official?.biddType?.name?.trim();
+  const start = dated(official?.biddStartTime);
+  const end = dated(official?.biddEndTime);
+  const officialStatus = official?.lotStatus?.code ?? official?.lotStatus;
+  const complete = Boolean(method && kind && Number.isFinite(start) && Number.isFinite(end) &&
+    start < end && typeof officialStatus === 'string' && officialStatus);
+  const conflict = complete && (
+    (evidence?.method && evidence.method.toLowerCase() !== method.toLowerCase()) ||
+    (Number.isFinite(dated(evidence?.endsAt)) && dated(evidence.endsAt) !== end)
+  );
+  const confirmed = complete && !conflict;
+  if (conflict) reasons.push('Сведения об извещении или сроке расходятся. Нужна ручная сверка.');
+  if (!complete) reasons.push('Официальные сроки и статус приёма не подтверждены.');
+  if (confirmed) {
+    if (method.toLowerCase() !== saleMethod || !/приватизац/iu.test(kind)) {
+      return ['Не подходит', ['Способ и вид продажи по ГИС Торги: ' + method + ' · ' + kind + '.']];
+    }
+    if (now < start || end <= now) {
+      return ['Не подходит', [now < start ? 'Приём заявок ещё не начался.' : 'Приём заявок завершился.']];
+    }
+    if (officialStatus !== 'APPLICATIONS_SUBMISSION') {
+      reasons.push('Статус ГИС Торги не подтверждает открытый приём: ' + officialStatus + '.');
+    }
+  }
+  const accepting = confirmed && officialStatus === 'APPLICATIONS_SUBMISSION';
+  const description = official?.lotDescription || item.description || '';
+  const areas = [...description.matchAll(landArea)]
+    .map(match => Number(match[1].replace(/\s/g, '').replace(',', '.')));
+  const areaConflict = Boolean(official?.lotDescription && Number.isFinite(evidence?.area) &&
+    areas.length === 1 && areas[0] !== evidence.area);
+  if (areaConflict) reasons.push('Площадь участка в источниках расходится.');
+  if (areas.length === 1 && areas[0] < 2400 && accepting && official?.lotDescription && !areaConflict) {
+    return ['Не подходит', ['В описании ГИС Торги площадь участка ' +
+      quantity.format(areas[0]) + ' м² при минимуме 2 400 м².']];
+  }
+  const area = evidence?.area ?? item.realEstateAttrs?.landAreaSqm ?? (areas.length === 1 ? areas[0] : null);
+  if (Number.isFinite(area) && area < 2400) {
+    reasons.push('Участок ' + quantity.format(area) + ' м² при минимуме 2 400 м².');
+  } else if (!Number.isFinite(area)) {
+    reasons.push('Участок и его площадь нужно подтвердить по документам.');
+  }
+  if (evidence?.documentUrl && evidence.reason) reasons.push(evidence.reason);
+  const pzz = evidence?.pzz;
+  const zoningConfirmed = Boolean(pzz?.zone && pzz.revision && pzz.boundaryUrl && pzz.mapUrl &&
+    pzz.mapExcerpt && pzz.regulationUrl && pzz.regulationExcerpt &&
+    pzz.primaryUses?.some(code => mandatoryUses.includes(code)));
+  if (!zoningConfirmed) reasons.push('Основной ВРИ по карте и регламенту ПЗЗ не подтверждён.');
+  if (accepting && !areaConflict && zoningConfirmed && evidence.decision === 'match' &&
+      evidence.privatization === true && evidence.area >= 2400 &&
+      evidence.landCategory === 'Земли населённых пунктов' && cadastral.test(evidence.buildingCad) &&
+      cadastral.test(evidence.landCad) && evidence.owner && evidence.documentDate && evidence.excerpt) {
+    return ['Предварительно подходит', ['Подтверждены этап 3, открытый приём, здание с участком и основной ВРИ.']];
+  }
+  return ['Ручная проверка', reasons.length ? reasons : ['Недостаточно подтверждений по составу объекта.']];
+}
+
+function element(tag, text, parent) {
+  const node = document.createElement(tag);
+  if (text) node.textContent = text;
+  parent?.append(node);
+  return node;
+}
+
+function link(url, label, parent) {
+  if (!url) return;
+  try {
+    if (new URL(url).protocol !== 'https:') return;
+  } catch {
+    return;
+  }
+  const row = element('small', '', parent);
+  element('a', label, row).href = url;
+}
+
+function row(item, evidence, status, reasons) {
+  const tr = element('tr');
+  const title = element('td', item.title, tr);
+  element('small', [item.number, item.region?.name, item.address].filter(Boolean).join(' · '), title);
+  const price = item.currentPrice ?? item.price;
+  if (Number.isFinite(price)) element('small', quantity.format(price) + ' ₽', title);
+  if (Number.isFinite(Date.parse(item.biddingEnd ?? item.endsAt))) {
+    element('small', 'Приём до ' + date.format(Date.parse(item.biddingEnd ?? item.endsAt)) + ' МСК', title);
+  }
+  element('td', status, tr);
+  const why = element('td', reasons[0], tr);
+  for (const reason of reasons.slice(1)) element('p', reason, why);
+  const details = element('details', '', why);
+  element('summary', 'Источники и кадастр', details);
+  link(item.primarySourceUrl || evidence?.source, 'Карточка лота', details);
+  if (evidence?.document) {
+    const label = [evidence.document, evidence.documentDate].filter(Boolean).join(' · ');
+    const url = evidence.documentUrl || evidence.reference;
+    if (url) link(url, label, details);
+    else element('p', label, details);
+  }
+  if (evidence?.excerpt) element('p', '«' + evidence.excerpt + '»', details);
+  const cad = [evidence?.buildingCad, evidence?.landCad].filter(Boolean).join(' / ') ||
+    item.cadastralNumber || item.description?.match(/\b\d{2}:\d{2}:\d+:\d+\b/g)?.join(' / ');
+  if (cad) element('small', 'Кадастровые номера: ' + cad, details);
+  for (const document of item.documents || []) link(document.url, document.name, details);
+  if (Number.isFinite(dated(item.publishedAt))) {
+    element('small', 'Публикация по индексу: ' + date.format(dated(item.publishedAt)) + ' МСК', details);
+  }
+  link(evidence?.pzz?.mapUrl, 'Карта территориальных зон', details);
+  link(evidence?.pzz?.regulationUrl, 'Регламент ПЗЗ', details);
+  return tr;
+}
+
+const summary = document.querySelector('#summary');
+const refreshButton = document.querySelector('#refresh');
+const lotsBody = document.querySelector('#lots');
+const controls = document.querySelector('#controls');
+let lastSuccess;
+const evidenceRequest = readJson('./regional-lots.json')
+  .then(data => new Map(Object.values(data.territories).flatMap(region => region.lots)
+    .map(item => [item.number, item])))
+  .catch(() => null);
+
+async function refresh() {
+  if (refreshButton.disabled) return;
+  refreshButton.disabled = true;
+  try {
+    const [candidates, evidence] = await Promise.all([loadCandidates(), evidenceRequest]);
+    const render = (official, checking) => {
+      const now = Date.now();
+      const counts = new Map();
+      lotsBody.replaceChildren(...candidates.map(item => {
+        const saved = evidence?.get(item.number);
+        const [status, reasons] = evaluate(item, saved, official.get(item.number), now);
+        counts.set(status, (counts.get(status) || 0) + 1);
+        return row(item, saved, status, reasons);
+      }));
+      if (evidence) controls.replaceChildren(...controlIds.map(id => evidence.get(id)).filter(Boolean)
+        .map(item => row(item, item, 'Не подходит', [item.reason])));
+      lastSuccess = date.format(now);
+      summary.textContent = [
+        'Загружено: ' + candidates.length,
+        ...['Предварительно подходит', 'Не подходит', 'Ручная проверка']
+          .map(status => status + ': ' + (counts.get(status) || 0)),
+        lastSuccess + ' МСК'
+      ].join(' · ') + (checking ? '. Проверяем доступ к ГИС Торги…' :
+        '. Карточек ГИС Торги получено: ' + official.size + '.');
+    };
+    render(new Map(), candidates.length > 0);
+    render(await loadOfficialDetails(candidates), false);
+  } catch (error) {
+    console.error(error);
+    summary.textContent = 'Источник сейчас недоступен.' +
+      (lastSuccess ? ' Показаны данные от ' + lastSuccess + ' МСК.' : ' Попробуйте обновить позже.');
+  } finally {
+    refreshButton.disabled = false;
+  }
+}
+
+refreshButton.addEventListener('click', refresh);
+refresh();
+setInterval(refresh, 10 * 60 * 1000);
+</script>
+</head>
+<body>
+<main>
+  <header><a href="./">Реестр лотов</a></header>
+  <h1>Автопроверка лотов</h1>
+  <p>Поиск по формулировке «минимально допустимой» в Коми, Кировской и Нижегородской областях, Котласе и Коряжме.</p>
+  <p>Кандидаты поступают из <a href="https://torgiopen.ru/dannye">Торги.Открыто</a>. Для подтверждения нужны официальное извещение и ПЗЗ.</p>
+  <div class="bar">
+    <h2>Загрузка и разбор</h2>
+    <button id="refresh" type="button">Обновить</button>
+  </div>
+  <p id="summary" role="status">Загрузка текущей выдачи…</p>
+  <div class="table">
+    <table>
+      <thead><tr><th scope="col">Лот</th><th scope="col">Статус</th><th scope="col">Причина и документы</th></tr></thead>
+      <tbody id="lots"></tbody>
+    </table>
+  </div>
+  <h2>Контрольные лоты</h2>
+  <div class="table">
+    <table>
+      <thead><tr><th scope="col">Лот</th><th scope="col">Статус</th><th scope="col">Причина и документы</th></tr></thead>
+      <tbody id="controls"></tbody>
+    </table>
+  </div>
+</main>
+</body>
+</html>
